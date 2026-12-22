@@ -1,6 +1,6 @@
 # VidRift Player
 
-A Netflix-style Android media player built around the [Vidrift embed API](https://vidrift.net/docs#quickstart). Search a movie or show by name, watch it in a full-screen embedded player, and pick up where you left off. No login, no account.
+A Netflix-style Android media player built around the [Vidrift embed API](https://vidrift.net/docs#quickstart). Search movies and TV shows by name — live via TMDB + AniList, or from the bundled catalog when offline — watch in a full-screen embedded player, and pick up where you left off. No login, no account.
 
 It is designed first for phones and also adapts to Android TV / TV boxes with a remote.
 
@@ -10,7 +10,7 @@ It is designed first for phones and also adapts to Android TV / TV boxes with a 
 
 ## What it does
 
-- **Search by movie or show name** — a real search dialog (phone & TV) filters the curated catalog by title. Every result shows artwork, name, type/year and plays straight away. Arbitrary links stay one tap away under **“Have a direct link or ID? Play from a link.”**
+- **Global search by movie or show name** — a real search dialog (phone & TV) shows instant local matches, then live **TMDB** (movies + TV) and **AniList** (anime, no key) results with remote posters. Tapping a result builds the matching Vidrift embed URL and plays it. Arbitrary links stay one tap away under **“Have a direct link or ID? Play from a link.”**
 - **Netflix-style phone home** — greeting, blue filter chips (Trending / Movies / Series / Anime), a looping backdrop carousel with side peeks and dots, Continue Watching cards with progress and labels, More for you, and a floating bottom dock. No login or account surface.
 - **Android TV home** — the approved 4×2 grid: greeting top-left, search pill top-right, Continue Watching row with captions, More for you artwork tiles with in-card captions, a clear blue D-pad focus ring, and remote transport keys.
 - **Real movie artwork** — ten bundled 780×439 TMDB backdrops (Inception, The Rings of Power, Attack on Titan, One Piece, Fight Club, Demon Slayer, Sintel, Interstellar, Stranger Things, The Last of Us). Unknown pasted links get a calm branded gradient fallback.
@@ -28,18 +28,18 @@ It is designed first for phones and also adapts to Android TV / TV boxes with a 
 A debug-signed, installable build is kept at:
 
 ```text
-dist/VidRiftPlayer-1.1.0-debug.apk
+dist/VidRiftPlayer-1.2.0-debug.apk
 ```
 
 It is an Android 8.0+ (API 26) app. Android System WebView must support `WebMessageListener` (WebView 88 or newer — any updated device from the last several years).
 
 ```sh
 # Phone (USB debugging enabled)
-adb install -r dist/VidRiftPlayer-1.1.0-debug.apk
+adb install -r dist/VidRiftPlayer-1.2.0-debug.apk
 
 # Android TV box (accept the debugging prompt on the TV first)
 adb connect <box-ip>:5555
-adb install -r dist/VidRiftPlayer-1.1.0-debug.apk
+adb install -r dist/VidRiftPlayer-1.2.0-debug.apk
 adb shell am start -n dev.galih.vidriftplayer/.MainActivity
 ```
 
@@ -82,7 +82,14 @@ The app therefore ships a **10-title on-device catalog**:
 | Stranger Things | Series | Extra TMDB catalog title | `/embed/tv/66732/1/1` |
 | The Last of Us | Series | Extra TMDB catalog title | `/embed/tv/100088/1/1` |
 
-**Search scope:** the search dialog (`SearchDialog.kt`) searches this catalog by title — case-insensitive and multi-word (`“rings power”` → The Rings of Power). Results carry saved resume data. It does **not** query all of TMDB: a true “any movie by name” search needs a TMDB API key (the docs point to the TMDB API for IDs). The search engine is isolated in `Catalog.search()` so a TMDB-backed search can be added without changing the UI. For now, anything outside the catalog is played via **Play from a link or ID**.
+**Global search (TMDB + AniList):** from two characters onward, `SearchDialog` debounces typing and queries two metadata providers in parallel through `data/MetadataSearch.kt`:
+
+- **TMDB `/search/multi`** for movies and TV — needs a free TMDB API key. Results map to `/embed/movie/{id}` or `/embed/tv/{id}/1/1` with a `w780` backdrop (or `w500` poster) from `image.tmdb.org`.
+- **AniList GraphQL** for anime — public, no key. TV/series map to `/embed/anilist/{id}/1`; anime films map to `/embed/anilist/{id}` (no episode) as the docs specify.
+
+Local catalog matches appear first (and instantly), then merged live results, de-duplicated by title + year. Remote posters load with Coil; saved resume positions are resolved by URL or key before playback. If either provider fails the other still shows; if both fail the dialog says live search is offline and keeps local matches. With no query, the 10-title local catalog is shown.
+
+The TMDB key is read from the gitignored `local.properties` (`TMDB_API_KEY=...`) or the `TMDB_API_KEY` environment variable and baked into `BuildConfig` at build time. It is never committed. For a public production app, proxy TMDB through a small backend so the key is not extractable from the APK. This is the same metadata → search → Vidrift-embed pattern large streaming frontends use, without copying their catalogs or stream resolvers.
 
 **Recommendations:** `HomeFeed` derives rows from saved history + catalog order; nothing is hardcoded as “in progress”.
 - Phone: “Start watching” shows Rings of Power + Inception until something is played; after that, **Continue Watching** shows real saved entries. “More for you” holds the remaining catalog titles, filtered by the selected chip, and scrolls horizontally.
@@ -199,20 +206,22 @@ The app intentionally does not add `download=1`: new-tab downloads make little s
 
 What has been checked on this machine:
 
-- **42 JVM unit tests pass** (`:app:testDebugUnitTest`):
+- **45 JVM unit tests pass** (`:app:testDebugUnitTest`):
   - `EmbedUrlTest` (10) — URL shapes, legacy host, scheme-less input, bad inputs, ID builder, playback URL merging, episode URL rebuild, key rules.
   - `HomeFeedTest` (12) — 10-title catalog, chip filters, Start watching fallback, saved Continue cards, TV 4×2 row filling without duplicates, arbitrary links fallback, later-episode/AniList artwork matching, title search (`Catalog.search`), resume data in search results, label helpers.
+  - `MetadataSearchTest` (3) — TMDB movie/TV result parsing (ignoring people), AniList TV/film parsing with adult filter and title fallback, local-first merge/de-duplication.
   - `PlaybackSessionTest` (7) — progress, pause, rewind reset, ended, duration reset across episodes, AniList initial URL vs rebuilt later episodes, missing identity, per-episode completion.
   - `PlayerEventTest` (6) — payload parsing, numeric/string fields, nulls, garbage values.
   - `RemoteKeysTest` (4) — TV remote mapping, repeats, pass-through keys.
   - `TimeFormatTest` (3) — time formatting and resume thresholds.
-- **`:app:assembleDebug` succeeds** (APK ~12 MB with ten bundled backdrops). `aapt2 dump badging` confirms the leanback launcher entry, TV banner, and optional touchscreen/leanback features.
+- **`:app:assembleDebug` succeeds** (APK ~12 MB with ten bundled backdrops + Coil for live posters). `aapt2 dump badging` confirms the leanback launcher entry, TV banner, and optional touchscreen/leanback features.
+- **Live metadata check:** the configured TMDB key returned HTTP 200 for `/search/multi?query=interstellar` (first result: Interstellar, movie 157336) and AniList GraphQL returned anime results for “demon slayer”; a temporary JVM live test exercised `MetadataSearch.search()` end to end and produced playable embed URLs.
 - **`:app:lintDebug` reports 0 errors**; only newer-version suggestions for Gradle/Compose/AndroidX/test libraries remain.
 - **Live browser smoke test of `player.html`** in headless Chromium via Playwright at 390×844 and 844×390: iframe loaded, state/autoplay flowed, `resume=45` applied, pause event carried a timestamp, and `vidRiftCommand('vidrift:skip', {seconds: 10})` skipped forward.
 - **Physical phone check:** the artwork-led phone home (real backdrops, chips, hero, Continue/More rows) was installed over ADB and screenshot-checked on a Xiaomi phone (model `2412DPC0AG`, Android 16, Android System WebView 159). Embedded playback was manually confirmed working on the phone.
 
 **Not yet checked on hardware:**
-- The **1.1.0** build (title search dialog, 10-title catalog including Fight Club / Demon Slayer / Sintel) passes JVM tests, builds, and lints, but was not installed on the phone; the phone was unplugged before this pass. The search dialog and new catalog rows have not had a physical screenshot review yet.
+- The **1.2.0** build (global TMDB + AniList search, remote posters, local fallback) passes JVM tests, builds and lints, and both metadata APIs were exercised live from the build machine — but it has **not been installed on the phone yet** (the phone was unplugged). The live search dialog still needs a physical screenshot/tap review.
 - The Android TV layout, D-pad focus, and remote keys have not been exercised on the ZTE ZXV10 B860H TV box because ADB reports it as `unauthorized` and its firmware version is unknown. If its firmware is older than Android 8.0 / WebView 88, installation will be rejected.
 
 ## Project layout
@@ -228,6 +237,7 @@ app/src/main/
     data/PlaybackSession.kt            resume/episode/ended state machine
     data/WatchRepository.kt            SharedPreferences history
     data/TimeFormat.kt                 m:ss / h:mm:ss formatting
+    data/MetadataSearch.kt             live TMDB + AniList search, parsers, merge
     player/PlayerActivity.kt           full-screen WebView + secure bridge
     player/RemoteControl.kt            TV remote key mapping
     ui/HomeRoute.kt                    state owner, phone/TV switch, dialogs
@@ -241,14 +251,17 @@ app/src/main/
     ui/theme/Theme.kt                  streaming-black + blue theme
   res/drawable-nodpi/art_*.jpg         ten TMDB backdrops (780x439)
   res/                                 launcher icon, TV banners, theme
-app/src/test/java/...                  42 unit tests
+app/src/test/java/...                  45 unit tests
 docs/tv-banner.png                     banner preview
-dist/VidRiftPlayer-1.1.0-debug.apk     installable debug build (gitignored)
+dist/VidRiftPlayer-1.2.0-debug.apk     installable debug build (gitignored)
 ```
 
 ## Known limitations
 
-- **Search is catalog-only** (10 titles). Vidrift has no search API; global TMDB search needs an API key. Arbitrary embeds still work via “Have a direct link or ID?”.
+- **Live search depends on network + a TMDB key.** Without a key, TMDB results are skipped; AniList (anime) still works keyless and local matches always appear. Vidrift itself has no search API.
+- Search returns a single movie result or a TV/anime **episode 1** target (AniList films use the film URL); the in-player episode drawer handles later episodes. AniList ids with no TMDB mapping can still 404 inside the embed, as the docs note.
+- Remote artwork is used in search rows. Continue Watching / home rows for titles outside the 10-title catalog fall back to the gradient/title-initial artwork (the saved entry does not yet persist a remote image URL).
+- The TMDB key is compiled into the debug APK via `BuildConfig`; fine for a personal/classroom build, but use a backend proxy before distributing publicly.
 - Artwork is bundled for the ten catalog titles. Arbitrary pasted links use a gradient/title-initial fallback; the app does not scrape TMDB.
 - The three extra catalog titles (Interstellar, Stranger Things, The Last of Us) are valid TMDB pages but were not on Vidrift's verified homepage picks; if a title fails to play in the embed, remove it from `Catalog.items`. Dune was deliberately left out after Vidrift's blocklist note.
 - No offline download, PiP, cast, or native ExoPlayer controls: the Vidrift iframe is the player.
@@ -261,5 +274,7 @@ dist/VidRiftPlayer-1.1.0-debug.apk     installable debug build (gitignored)
 
 - [Vidrift documentation](https://vidrift.net/docs) and Vidrift homepage picks for the embed API, message protocol and verified title IDs.
 - TMDB for metadata and artwork. This product uses the TMDB API but is not endorsed or certified by TMDB.
+- [AniList GraphQL](https://anilist.gitbook.io/anilist-apiv2-docs/) for keyless anime search.
+- [Coil](https://coil-kt.github.io/coil/) for loading remote posters.
 - Material Design icon path data (Apache 2.0) for the hand-picked icon set in `AppIcons.kt`.
 - Jetpack Compose, AndroidX WebKit, and Kotlin.

@@ -70,7 +70,19 @@ fun HomeRoute(onPlay: (PlaybackTarget, String?, Double) -> Unit) {
     val tvRows = remember(entries) { HomeFeed.tvRows(entries) }
 
     val playCard: (HomeCard) -> Unit = { card ->
-        onPlay(card.target, card.initialKey, card.resumeAt)
+        // Live search results (TMDB/AniList) are not in the bundled catalog, so
+        // resolve any saved position by URL or key before launching the player.
+        val savedMatch = if (card.resumeAt <= 0.0) {
+            entries.firstOrNull { it.baseUrl == card.target.baseUrl }
+                ?: card.initialKey?.let { key -> entries.firstOrNull { it.key == key } }
+        } else {
+            null
+        }
+        onPlay(
+            card.target,
+            savedMatch?.key ?: card.initialKey,
+            savedMatch?.resumeAt ?: card.resumeAt
+        )
     }
 
     val playFromDialog: (PlaybackTarget) -> Unit = { target ->
@@ -187,7 +199,7 @@ private fun ProfileDialog(
         },
         text = {
             Text(
-                text = "You're watching as Galih on this device. No account, no sign-in — your progress stays on this phone.\n\n$savedLine",
+                text = "You're watching as Galih on this device. No account, no sign-in — your progress stays on this phone.\n\n$savedLine\n\nMetadata and artwork from TMDB and AniList. This product uses the TMDB API but is not endorsed or certified by TMDB.",
                 fontSize = 14.sp,
                 lineHeight = 20.sp
             )
