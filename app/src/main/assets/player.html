@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https://embed.vidrift.net https://embed.vidrift.in; object-src 'none'; base-uri 'none'">
+  <title>VidRift Player</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      background: #000;
+    }
+    #player {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #000;
+    }
+    #fatal {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      padding: 32px;
+      background: #090a0e;
+      color: #f5f2ea;
+      font: 500 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <iframe
+      id="player"
+      title="Video player"
+      allowfullscreen
+      allow="autoplay; fullscreen"
+      referrerpolicy="strict-origin-when-cross-origin"></iframe>
+  </div>
+  <div id="fatal" role="alert"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // The embed origin is fixed to these two documented hosts. Anything else
+      // is rejected before an iframe can be pointed at it.
+      var PLAYER_ORIGINS = ['https://embed.vidrift.net', 'https://embed.vidrift.in'];
+
+      var frame = document.getElementById('player');
+      var fatal = document.getElementById('fatal');
+
+      function sendNative(payload) {
+        var text = JSON.stringify(payload);
+        if (window.VidRiftBridge && typeof window.VidRiftBridge.postMessage === 'function') {
+          window.VidRiftBridge.postMessage(text);
+        } else {
+          // Desktop browser fallback, useful while testing this page as a PWA-style shell.
+          console.log('[VidRiftBridge] ' + text);
+        }
+      }
+
+      function fail(message) {
+        frame.remove();
+        fatal.textContent = message;
+        fatal.style.display = 'flex';
+        sendNative({ kind: 'page-error', message: message });
+      }
+
+      var params = new URLSearchParams(window.location.search);
+      var rawSource = params.get('src') || '';
+      var resumeAt = Number(params.get('resume'));
+
+      var source;
+      try {
+        source = new URL(rawSource);
+      } catch (error) {
+        fail('This player link is not valid.');
+        return;
+      }
+
+      if (PLAYER_ORIGINS.indexOf(source.origin) === -1 || !source.pathname.startsWith('/embed/')) {
+        fail('This is not a Vidrift embed link.');
+        return;
+      }
+
+      var playerOrigin = source.origin;
+      var resumeSent = false;
+
+      function postToPlayer(message) {
+        if (frame.contentWindow) {
+          frame.contentWindow.postMessage(message, playerOrigin);
+        }
+      }
+
+      // Only accept messages that came from the exact embed origin we loaded,
+      // and only forward documented `vidrift:*` message types to the app.
+      window.addEventListener('message', function (event) {
+        if (event.origin !== playerOrigin) return;
+        var data = event.data;
+        if (!data || typeof data !== 'object' || typeof data.type !== 'string') return;
+        if (data.type.indexOf('vidrift:') !== 0) return;
+        sendNative({ kind: 'player-event', event: data });
+      });
+
+      // The iframe can navigate itself (in-player episode picker / Up Next), so
+      // this event may fire more than once. Ask for state each time, but send
+      // the initial resume position only once.
+      frame.addEventListener('load', function () {
+        sendNative({ kind: 'iframe-loaded' });
+        postToPlayer({ type: 'vidrift:get-state' });
+        if (!resumeSent) {
+          resumeSent = true;
+          if (Number.isFinite(resumeAt) && resumeAt > 0) {
+            postToPlayer({ type: 'vidrift:resume', currentTime: resumeAt });
+          }
+        }
+      });
+
+      // Called by the native Back handler so the latest paused time is reported.
+      window.vidRiftPause = function () {
+        postToPlayer({ type: 'vidrift:pause' });
+      };
+
+      // Used by the native remote-control key handler on Android TV. Only the
+      // documented command types are accepted; the target origin is fixed.
+      var PLAYER_COMMANDS = ['vidrift:play', 'vidrift:pause', 'vidrift:skip', 'vidrift:get-state'];
+      window.vidRiftCommand = function (type, fields) {
+        if (PLAYER_COMMANDS.indexOf(type) === -1) return;
+        var message = { type: type };
+        if (fields && typeof fields === 'object') {
+          Object.keys(fields).forEach(function (key) { message[key] = fields[key]; });
+        }
+        postToPlayer(message);
+      };
+
+      frame.src = source.href;
+    })();
+  </script>
+</body>
+</html>
