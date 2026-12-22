@@ -173,8 +173,9 @@ What has been checked on this machine:
   - `resume=45` was applied (playback started at 45 s, then progress arrived at 50 s, 55 s, …);
   - pausing produced `vidrift:paused` with a timestamp;
   - the TV command hook (`vidRiftCommand('vidrift:skip', {seconds: 10})`) skipped forward as expected.
+- **Physical phone check:** installed over ADB on a Xiaomi phone (model `2412DPC0AG`, Android 16, Android System WebView 159). The home screen rendered correctly, and the embedded playback was manually confirmed working on the phone.
 
-**Not yet verified on physical Android hardware.** The connected device was a ZTE ZXV10 B860H Android TV box showing as `unauthorized` in ADB, so the APK was not installed there. The WebView bridge, touch UI, and remote focus behavior are compiled and unit-tested but still need a real-device pass when ADB access is available. The stock firmware of that box may also be older than Android 8.0 / WebView 88; if installation is rejected, the APK still targets any Android 8+ phone.
+**Still pending on a physical device:** the Android TV layout, D-pad focus, and remote keys have not yet been exercised on the ZTE ZXV10 B860H TV box because ADB reports it as `unauthorized` and its firmware version is unknown. An automated on-device resume test was tried but not completed because this Xiaomi build blocks simulated ADB input; the resume logic is covered by JVM tests and the browser smoke test instead. If the TV box firmware is older than Android 8.0 / WebView 88, installation will be rejected; the APK targets Android 8+ phones.
 
 ## Project layout
 
