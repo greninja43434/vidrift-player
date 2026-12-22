@@ -1,6 +1,6 @@
 # VidRift Player
 
-An Android media-player app built around the [Vidrift embed API](https://vidrift.net/docs#quickstart). Paste an embed URL or build one from a TMDB / AniList ID, watch it in a full-screen embedded player, and pick up where you left off.
+A Netflix-style Android media player built around the [Vidrift embed API](https://vidrift.net/docs#quickstart). Search a movie or show by name, watch it in a full-screen embedded player, and pick up where you left off. No login, no account.
 
 It is designed first for phones and also adapts to Android TV / TV boxes with a remote.
 
@@ -10,34 +10,36 @@ It is designed first for phones and also adapts to Android TV / TV boxes with a 
 
 ## What it does
 
-- **Play an embed URL** — supports all three documented shapes:
+- **Search by movie or show name** — a real search dialog (phone & TV) filters the curated catalog by title. Every result shows artwork, name, type/year and plays straight away. Arbitrary links stay one tap away under **“Have a direct link or ID? Play from a link.”**
+- **Netflix-style phone home** — greeting, blue filter chips (Trending / Movies / Series / Anime), a looping backdrop carousel with side peeks and dots, Continue Watching cards with progress and labels, More for you, and a floating bottom dock. No login or account surface.
+- **Android TV home** — the approved 4×2 grid: greeting top-left, search pill top-right, Continue Watching row with captions, More for you artwork tiles with in-card captions, a clear blue D-pad focus ring, and remote transport keys.
+- **Real movie artwork** — ten bundled 780×439 TMDB backdrops (Inception, The Rings of Power, Attack on Titan, One Piece, Fight Club, Demon Slayer, Sintel, Interstellar, Stranger Things, The Last of Us). Unknown pasted links get a calm branded gradient fallback.
+- **Play any Vidrift embed** — direct-link mode supports all three documented shapes:
   - `https://embed.vidrift.net/embed/movie/{tmdb_id}`
   - `https://embed.vidrift.net/embed/tv/{tmdb_id}/{season}/{episode}`
   - `https://embed.vidrift.net/embed/anilist/{anilist_id}/{episode}`
   - Also accepts the legacy `embed.vidrift.in` host (normalised to `.net`), links without `https://`, and AniList film links without an episode.
-- **Build a link from an ID** — a little form for Movie (TMDB), TV (TMDB + season + episode), and Anime (AniList + episode). No API key is needed.
-- **Quick picks** — Inception, The Rings of Power, Attack on Titan, and One Piece, all taken from the Vidrift docs.
+- **Build a link from an ID** — Movie (TMDB), TV (TMDB + season + episode), and Anime (AniList + episode). No API key needed.
 - **Continue watching** — watches the player's `postMessage` events, saves progress on-device, and resumes the exact timestamp next time. Near-start rewind discards the stale spot, `vidrift:ended` clears it, and episode switches save under the new episode.
 - **Full-screen player** — the iframe fills the whole display, system bars are hidden, the screen stays awake, and rotation does not reload the WebView. The in-player back arrow sends `vidrift:exit` and closes the player.
-- **Android TV mode** — leanback launcher entry + banner, two-pane home layout on wide screens, visible D-pad focus rings, and remote-friendly playback keys.
 
 ## APK
 
 A debug-signed, installable build is kept at:
 
 ```text
-dist/VidRiftPlayer-1.0.0-debug.apk
+dist/VidRiftPlayer-1.1.0-debug.apk
 ```
 
 It is an Android 8.0+ (API 26) app. Android System WebView must support `WebMessageListener` (WebView 88 or newer — any updated device from the last several years).
 
 ```sh
 # Phone (USB debugging enabled)
-adb install -r dist/VidRiftPlayer-1.0.0-debug.apk
+adb install -r dist/VidRiftPlayer-1.1.0-debug.apk
 
 # Android TV box (accept the debugging prompt on the TV first)
 adb connect <box-ip>:5555
-adb install -r dist/VidRiftPlayer-1.0.0-debug.apk
+adb install -r dist/VidRiftPlayer-1.1.0-debug.apk
 adb shell am start -n dev.galih.vidriftplayer/.MainActivity
 ```
 
@@ -57,11 +59,44 @@ On this machine specifically, `local.properties` points at the private SDK under
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. For distribution, build a release variant signed with your own keystore.
 
+## Catalog, search & recommendations
+
+Vidrift's public API is **only** the iframe URL plus `postMessage` events; the docs expose no title-search or catalog endpoint. After re-reading the docs and inspecting Vidrift's homepage:
+
+- “Finding TMDB ids” in the docs says IDs come from TMDB or the TMDB API. The homepage builds URLs from a hand-picked list (`PICKS`) of ids it knows the embed serves — currently **Inception, Fight Club, Sintel (open film), The Rings of Power, Attack on Titan, Demon Slayer**.
+- The homepage's own `/api/tmdb?path=…` proxy only answers `tv/{id}` with season/episode counts; search, popular, and trending paths return HTTP 400. It is not a general TMDB proxy.
+- The homepage notes **Dune left its picks on 2026-12-16** after a takedown/blocklist change, so Dune was removed from this app's recommendations.
+
+The app therefore ships a **10-title on-device catalog**:
+
+| Title | Type | Catalog source | Embed URL |
+| --- | --- | --- | --- |
+| Inception | Film | Vidrift docs + homepage | `/embed/movie/27205` |
+| The Rings of Power | Series | Vidrift docs + homepage | `/embed/tv/84773/1/1` |
+| Attack on Titan | Series | Vidrift docs + homepage | `/embed/tv/1429/1/1` |
+| One Piece | Anime | Vidrift docs (AniList example) | `/embed/anilist/21/150` |
+| Fight Club | Film | Vidrift homepage pick | `/embed/movie/550` |
+| Demon Slayer | Anime | Vidrift homepage pick | `/embed/tv/85937/1/1` |
+| Sintel | Film | Vidrift homepage pick (open film) | `/embed/movie/45745` |
+| Interstellar | Film | Extra TMDB catalog title | `/embed/movie/157336` |
+| Stranger Things | Series | Extra TMDB catalog title | `/embed/tv/66732/1/1` |
+| The Last of Us | Series | Extra TMDB catalog title | `/embed/tv/100088/1/1` |
+
+**Search scope:** the search dialog (`SearchDialog.kt`) searches this catalog by title — case-insensitive and multi-word (`“rings power”` → The Rings of Power). Results carry saved resume data. It does **not** query all of TMDB: a true “any movie by name” search needs a TMDB API key (the docs point to the TMDB API for IDs). The search engine is isolated in `Catalog.search()` so a TMDB-backed search can be added without changing the UI. For now, anything outside the catalog is played via **Play from a link or ID**.
+
+**Recommendations:** `HomeFeed` derives rows from saved history + catalog order; nothing is hardcoded as “in progress”.
+- Phone: “Start watching” shows Rings of Power + Inception until something is played; after that, **Continue Watching** shows real saved entries. “More for you” holds the remaining catalog titles, filtered by the selected chip, and scrolls horizontally.
+- TV: row 1 is saved entries first, filled out to four slots with the featured picks; row 2 is the next four catalog titles. Empty history shows “Start watching” instead of pretending there is progress.
+
 ## How it works
 
 ```text
-MainActivity (Jetpack Compose home)
-      │  selected PlaybackTarget + resume timestamp
+MainActivity (Jetpack Compose)
+      │
+      ├─ HomeRoute ── PhoneHomeScreen / TvHomeScreen (artwork-led homes)
+      │       │  tap/OK a card, or pick a SearchDialog result
+      │       ▼
+      │  PlaybackTarget + initial key + resume timestamp
       ▼
 PlayerActivity (full-screen WebView)
       │  loads trusted local asset over an HTTPS origin
@@ -78,39 +113,43 @@ player.html ── WebMessageListener ──► PlayerActivity
                            PlaybackSession → WatchRepository
 ```
 
+### Home / UI layer
+
+- `ui/HomeRoute.kt` — loads watch history on every `ON_RESUME`, builds feed rows, switches phone vs TV (TV UI mode or no touchscreen), hosts the search, direct-link and local-profile dialogs.
+- `ui/HomeModels.kt` — `Catalog`, `HomeCard`, `HomeFeed`, label helpers and `Catalog.search()`. Pure logic, unit-tested.
+- `ui/PhoneHomeScreen.kt` — looping `HorizontalPager` hero (both side peeks visible), chips, Continue Watching cards with runtime-generated labels + progress, More for you, floating dock.
+- `ui/TvHomeScreen.kt` — 960×540 dp-style 4×2 grid, focus requester on the first Continue card, blue focus rings + 1.04 scale, search pill.
+- `ui/SearchDialog.kt` — title search, focusable result rows, direct-link escape hatch.
+- `ui/PlayLinkDialog.kt` — arbitrary embed URL / TMDB / AniList ID builder.
+- `ui/ArtworkImage.kt` — bundled backdrop or fallback gradient with title initial.
+
 ### The embed shell (`app/src/main/assets/player.html`)
 
-- Loads `src` from a query parameter, after checking it is an exact `https://embed.vidrift.net` or `https://embed.vidrift.in` origin with an `/embed/` path.
-- Adds `exit=1` and merges `fullscreen` into `hide` through `PlaybackUrls.forPlayer()`. The app window is already the full player surface, so the in-player fullscreen button is hidden and the player's own back arrow closes the Activity.
+- Loads `src` from a query parameter after checking it is an exact `https://embed.vidrift.net` or `https://embed.vidrift.in` origin with an `/embed/` path.
+- Adds `exit=1` and merges `fullscreen` into `hide` via `PlaybackUrls.forPlayer()`. The app window is already the full player surface, so the in-player fullscreen button is hidden and the player's own back arrow closes the Activity.
 - Accepts only messages whose `event.origin` is the loaded embed origin and whose type starts with `vidrift:`.
 - Sends `vidrift:resume` once on the first iframe load. Further iframe loads (the player swaps itself when changing episodes) only ask for fresh state, so an old resume point never jumps a new episode backwards.
-- Keeps the iframe attributes from the docs: `allow="autoplay; fullscreen"`, `allowfullscreen`, `referrerpolicy="strict-origin-when-cross-origin"`, and **no `sandbox`**.
-- Uses a restrictive CSP that only allows framing the two embed origins.
+- Keeps the documented iframe attributes: `allow="autoplay; fullscreen"`, `allowfullscreen`, `referrerpolicy="strict-origin-when-cross-origin"`, **no `sandbox`**, and a restrictive CSP allowing only the two embed origins in frames.
 
 ### Native bridge and security
 
-- The bridge is a `WebViewCompat.addWebMessageListener` named `VidRiftBridge`, allowed **only** for the local asset origin `https://appassets.androidplatform.net`. The third-party iframe and its ads never receive a JavaScript bridge object.
-- Incoming messages are also checked for `isMainFrame` and the exact source origin.
-- The local page is served by `WebViewAssetLoader`; the rest of the WebView has file access disabled, cleartext traffic disallowed, mixed content blocked, and Safe Browsing enabled.
+- The bridge is a `WebViewCompat.addWebMessageListener` named `VidRiftBridge`, allowed **only** for `https://appassets.androidplatform.net`. The third-party iframe and its ads never receive a JavaScript bridge object.
+- Incoming messages are also checked for `isMainFrame` and exact source origin.
+- The local page is served by `WebViewAssetLoader`; file access is disabled, cleartext traffic disallowed, mixed content blocked, and Safe Browsing enabled.
 - Main-frame navigations away from the local page open in the device browser; non-HTTP schemes are ignored.
 
 ### Resume / episode state machine (`PlaybackSession`)
-
-The rules live in plain Kotlin, outside Android, so they are unit tested:
 
 | Player event | What the app does |
 | --- | --- |
 | `vidrift:state` | Learns identity (`tmdbId`, season, episode), duration, and pause state. |
 | `vidrift:progress` | Saves current time + duration under `tmdb:<id>` or `tmdb:<id>:<season>:<episode>`. |
-| `vidrift:paused` | Saves current time using the last known duration. Rewinding below 5 seconds removes the saved entry instead of keeping a stale one. |
+| `vidrift:paused` | Saves current time using the last known duration. Rewinding below 5 seconds removes the saved entry. |
 | `vidrift:ended` | Removes that episode's saved position. |
-| `vidrift:episode` | Switches to the new episode's key and rebuilds a canonical `/embed/tv/{id}/{season}/{episode}` base URL (keeping any custom query parameters), so **Continue watching** reopens the right episode. |
+| `vidrift:episode` | Switches key and rebuilds a canonical `/embed/tv/{id}/{season}/{episode}` URL (keeping custom query params), so Continue Watching reopens the right episode. |
 | `vidrift:exit` | Closes the player. |
-| `vidrift:wont-play`, `vidrift:unreleased` | The iframe shows its own screen; no special handling is needed. |
 
-For an AniList URL, the first episode keeps the AniList base URL. If the player moves to a later episode, the saved URL is rebuilt under TMDB so resume works for that episode too.
-
-Android's Back gesture asks the player to pause first (`window.vidRiftPause()`), waits a short grace period for the paused event to arrive, and then closes.
+Android's Back gesture asks the player to pause first (`window.vidRiftPause()`), waits a short grace period for the paused event, and closes.
 
 ### Continue watching storage
 
@@ -120,10 +159,10 @@ Android's Back gesture asks the player to pause first (`window.vidRiftPause()`),
 
 The same APK runs on phones and TVs:
 
-- Manifest declares `android.software.leanback` and `android.hardware.touchscreen` as **not required**, adds `LEANBACK_LAUNCHER`, and ships a 320×180 dp banner in all common densities.
-- A device counts as "remote-first" when its UI mode is television **or** it reports no touchscreen (some generic TV boxes boot in normal UI mode).
-- Wide screens (≥ 840 dp) get a two-pane home: hero + link builder on the left, quick picks + continue watching on the right.
-- All custom controls show a white/amber focus ring and scale slightly when focused. On TV, initial focus lands on the first quick pick; the home defaults to **Build from ID** because a TV has no useful clipboard.
+- Manifest declares `android.software.leanback` and `android.hardware.touchscreen` as **not required**, adds `LEANBACK_LAUNCHER`, and ships a blue/black 320×180 dp banner in all common densities.
+- A device counts as “remote-first” when its UI mode is television **or** it reports no touchscreen (some generic TV boxes boot in normal UI mode).
+- TV home layout: top bar (brand + greeting left, blue focusable search pill right), “Continue Watching”/“Start watching” row of four artwork cards with captions and blue progress bars, “More for you” row of four artwork tiles with in-tile captions, no login or bottom nav.
+- Focus: initial focus lands on the first card in row 1; D-pad moves across cards and up to the search pill; cards and search pill scale and get a blue ring when focused. OK opens the card or the title search; Back returns.
 - TV player keys are handled natively before WebView consumes them:
 
 | Remote key | Action |
@@ -134,7 +173,7 @@ The same APK runs on phones and TVs:
 | Back | Pause, save, close the player |
 | Up / Down / volume | Passed through to the system / WebView |
 
-Because the in-player controls are a cross-origin web UI, D-pad OK/arrows are reserved for playback control. To use the in-player settings, quality, subtitle, or episode menus on a TV, use a mouse/air-mouse or touch; the player's own menus open normally.
+Because the in-player controls are a cross-origin web UI, D-pad OK/arrows are reserved for playback control once in the player. To use the in-player settings, quality, subtitle, or episode menus on a TV, use a mouse/air-mouse or touch; the player's own menus open normally.
 
 ## Vidrift API coverage
 
@@ -142,7 +181,7 @@ Because the in-player controls are a cross-origin web UI, D-pad OK/arrows are re
 | --- | --- |
 | Iframe quick start | `player.html` |
 | Three URL shapes + legacy host | `EmbedUrlParser` |
-| `title`, `brandColor`, `sub`, `autoplay`, `dub`, etc. | Kept when present in a pasted URL; numeric builder uses canonical defaults |
+| `title` etc. parameters | Kept when present in a pasted URL; catalog titles set their own title |
 | `exit=1` | Added by `PlaybackUrls.forPlayer()` |
 | `hide=fullscreen` | Merged into any existing `hide` list |
 | `vidrift:get-state` | Sent on every iframe load |
@@ -160,22 +199,21 @@ The app intentionally does not add `download=1`: new-tab downloads make little s
 
 What has been checked on this machine:
 
-- **30 JVM unit tests pass** (`:app:testDebugUnitTest`):
-  - `EmbedUrlTest` (10) — all URL shapes, legacy host, scheme-less input, bad inputs, ID builder, playback URL merging, episode URL rebuild, key rules.
+- **42 JVM unit tests pass** (`:app:testDebugUnitTest`):
+  - `EmbedUrlTest` (10) — URL shapes, legacy host, scheme-less input, bad inputs, ID builder, playback URL merging, episode URL rebuild, key rules.
+  - `HomeFeedTest` (12) — 10-title catalog, chip filters, Start watching fallback, saved Continue cards, TV 4×2 row filling without duplicates, arbitrary links fallback, later-episode/AniList artwork matching, title search (`Catalog.search`), resume data in search results, label helpers.
   - `PlaybackSessionTest` (7) — progress, pause, rewind reset, ended, duration reset across episodes, AniList initial URL vs rebuilt later episodes, missing identity, per-episode completion.
-  - `PlayerEventTest` (6) — full state payload, numeric/string fields, nulls, garbage values, unknown types.
+  - `PlayerEventTest` (6) — payload parsing, numeric/string fields, nulls, garbage values.
   - `RemoteKeysTest` (4) — TV remote mapping, repeats, pass-through keys.
   - `TimeFormatTest` (3) — time formatting and resume thresholds.
-- **`:app:assembleDebug` succeeds**; APK is about 11 MB. `aapt2 dump badging` confirms the leanback launcher entry, TV banner, and optional touchscreen/leanback features.
-- **`:app:lintDebug` reports 0 errors**; the only remaining warnings are newer-version suggestions for Gradle/Compose/AndroidX/test libraries.
-- **Live browser smoke test of `player.html`** in headless Chromium via Playwright at 390×844 and 844×390:
-  - the iframe loaded, the player UI rendered, and state/autoplay messages flowed;
-  - `resume=45` was applied (playback started at 45 s, then progress arrived at 50 s, 55 s, …);
-  - pausing produced `vidrift:paused` with a timestamp;
-  - the TV command hook (`vidRiftCommand('vidrift:skip', {seconds: 10})`) skipped forward as expected.
-- **Physical phone check:** installed over ADB on a Xiaomi phone (model `2412DPC0AG`, Android 16, Android System WebView 159). The home screen rendered correctly, and the embedded playback was manually confirmed working on the phone.
+- **`:app:assembleDebug` succeeds** (APK ~12 MB with ten bundled backdrops). `aapt2 dump badging` confirms the leanback launcher entry, TV banner, and optional touchscreen/leanback features.
+- **`:app:lintDebug` reports 0 errors**; only newer-version suggestions for Gradle/Compose/AndroidX/test libraries remain.
+- **Live browser smoke test of `player.html`** in headless Chromium via Playwright at 390×844 and 844×390: iframe loaded, state/autoplay flowed, `resume=45` applied, pause event carried a timestamp, and `vidRiftCommand('vidrift:skip', {seconds: 10})` skipped forward.
+- **Physical phone check:** the artwork-led phone home (real backdrops, chips, hero, Continue/More rows) was installed over ADB and screenshot-checked on a Xiaomi phone (model `2412DPC0AG`, Android 16, Android System WebView 159). Embedded playback was manually confirmed working on the phone.
 
-**Still pending on a physical device:** the Android TV layout, D-pad focus, and remote keys have not yet been exercised on the ZTE ZXV10 B860H TV box because ADB reports it as `unauthorized` and its firmware version is unknown. An automated on-device resume test was tried but not completed because this Xiaomi build blocks simulated ADB input; the resume logic is covered by JVM tests and the browser smoke test instead. If the TV box firmware is older than Android 8.0 / WebView 88, installation will be rejected; the APK targets Android 8+ phones.
+**Not yet checked on hardware:**
+- The **1.1.0** build (title search dialog, 10-title catalog including Fight Club / Demon Slayer / Sintel) passes JVM tests, builds, and lints, but was not installed on the phone; the phone was unplugged before this pass. The search dialog and new catalog rows have not had a physical screenshot review yet.
+- The Android TV layout, D-pad focus, and remote keys have not been exercised on the ZTE ZXV10 B860H TV box because ADB reports it as `unauthorized` and its firmware version is unknown. If its firmware is older than Android 8.0 / WebView 88, installation will be rejected.
 
 ## Project layout
 
@@ -192,19 +230,28 @@ app/src/main/
     data/TimeFormat.kt                 m:ss / h:mm:ss formatting
     player/PlayerActivity.kt           full-screen WebView + secure bridge
     player/RemoteControl.kt            TV remote key mapping
-    ui/HomeScreen.kt                   Compose home (phone + TV layouts)
+    ui/HomeRoute.kt                    state owner, phone/TV switch, dialogs
+    ui/HomeModels.kt                   Catalog (10 titles), HomeFeed, search, labels
+    ui/PhoneHomeScreen.kt              Netflix-style phone home
+    ui/TvHomeScreen.kt                 4x2 Android TV home + D-pad focus
+    ui/SearchDialog.kt                 search by movie/show name
+    ui/PlayLinkDialog.kt               play arbitrary URL / build from ID
+    ui/ArtworkImage.kt                 backdrop or gradient fallback
     ui/AppIcons.kt                     small vector icon set
-    ui/theme/Theme.kt                  dark cinematic theme
+    ui/theme/Theme.kt                  streaming-black + blue theme
+  res/drawable-nodpi/art_*.jpg         ten TMDB backdrops (780x439)
   res/                                 launcher icon, TV banners, theme
-app/src/test/java/...                  30 unit tests
+app/src/test/java/...                  42 unit tests
 docs/tv-banner.png                     banner preview
-dist/VidRiftPlayer-1.0.0-debug.apk     installable debug build (gitignored)
+dist/VidRiftPlayer-1.1.0-debug.apk     installable debug build (gitignored)
 ```
 
 ## Known limitations
 
+- **Search is catalog-only** (10 titles). Vidrift has no search API; global TMDB search needs an API key. Arbitrary embeds still work via “Have a direct link or ID?”.
+- Artwork is bundled for the ten catalog titles. Arbitrary pasted links use a gradient/title-initial fallback; the app does not scrape TMDB.
+- The three extra catalog titles (Interstellar, Stranger Things, The Last of Us) are valid TMDB pages but were not on Vidrift's verified homepage picks; if a title fails to play in the embed, remove it from `Catalog.items`. Dune was deliberately left out after Vidrift's blocklist note.
 - No offline download, PiP, cast, or native ExoPlayer controls: the Vidrift iframe is the player.
-- Unknown titles without a `title` parameter or a built-in catalog match show a readable fallback such as `Movie #999999`; the app does not scrape TMDB metadata.
 - Continue Watching can show multiple episodes of the same show, each with its own position.
 - In-player menus on Android TV need a pointer/air-mouse; only playback transport keys are mapped to the D-pad.
 - Public Vidrift embeds carry one ad per the docs; this app does not block or modify it.
@@ -212,6 +259,7 @@ dist/VidRiftPlayer-1.0.0-debug.apk     installable debug build (gitignored)
 
 ## Credits
 
-- [Vidrift documentation](https://vidrift.net/docs) for the embed API and message protocol.
-- Material Design icon path data (Apache 2.0) for the small hand-picked icon set in `AppIcons.kt`.
+- [Vidrift documentation](https://vidrift.net/docs) and Vidrift homepage picks for the embed API, message protocol and verified title IDs.
+- TMDB for metadata and artwork. This product uses the TMDB API but is not endorsed or certified by TMDB.
+- Material Design icon path data (Apache 2.0) for the hand-picked icon set in `AppIcons.kt`.
 - Jetpack Compose, AndroidX WebKit, and Kotlin.
