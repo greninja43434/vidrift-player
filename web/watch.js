@@ -78,23 +78,36 @@
         } catch (err) { /* storage full or blocked */ }
       }
 
-      function removeEntry(key) {
-        if (!key) return;
-        var list = loadHistory();
-        var next = list.filter(function (e) { return e && e.key !== key; });
-        if (next.length !== list.length) writeHistory(next);
+      // All episodes of one show share a group, so Continue Watching keeps one
+      // card per show and the cloud keeps one row per show.
+      function showKeyOf(key, baseUrl) {
+        if (window.VRCloud && typeof window.VRCloud.showKey === 'function') {
+          return window.VRCloud.showKey(key, baseUrl);
+        }
+        return key || String(baseUrl || '').split(/[?#]/)[0];
       }
 
-      function saveEntry() {
+      function removeEntry(key, baseUrl) {
+        if (!key) return;
+        var group = showKeyOf(key, baseUrl || state.baseUrl);
+        var list = loadHistory();
+        var next = list.filter(function (e) {
+          return e && e.key !== key && showKeyOf(e.key, e.baseUrl) !== group;
+        });
+        if (next.length !== list.length) writeHistory(next);
+        if (window.VRCloud) window.VRCloud.removeProgress(key, baseUrl || state.baseUrl);
+      }
+
+      function saveEntry(force) {
         if (!state.key || !state.baseUrl) return;
         if (!(state.duration > 0)) return;
         var current = Math.max(0, Math.min(state.currentTime, state.duration));
         if (current < 5) {
-          removeEntry(state.key);
+          removeEntry(state.key, state.baseUrl);
           return;
         }
         if (state.duration - current < 10) {
-          removeEntry(state.key);
+          removeEntry(state.key, state.baseUrl);
           return;
         }
         var entry = {
@@ -107,10 +120,14 @@
           duration: state.duration,
           updatedAt: Date.now()
         };
-        var list = loadHistory().filter(function (e) { return e && e.key !== state.key; });
+        var group = showKeyOf(state.key, state.baseUrl);
+        var list = loadHistory().filter(function (e) {
+          return e && e.key !== state.key && showKeyOf(e.key, e.baseUrl) !== group;
+        });
         list.unshift(entry);
         list.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
         writeHistory(list);
+        if (window.VRCloud) window.VRCloud.queueProgress(entry, !!force);
       }
 
       // ---- Player messages --------------------------------------------------
@@ -188,18 +205,18 @@
             state.currentTime = Number(ev.currentTime);
           }
           state.paused = true;
-          saveEntry();
+          saveEntry(true);
         } else if (type === 'vidrift:unpaused') {
           state.paused = false;
         } else if (type === 'vidrift:ended') {
-          removeEntry(state.key);
+          removeEntry(state.key, state.baseUrl);
         } else if (type === 'vidrift:episode') {
           var eid = ev.tmdbId !== undefined && ev.tmdbId !== null ? String(ev.tmdbId).trim() : '';
           var es = Number(ev.season);
           var ee = Number(ev.episode);
           if (eid && isFinite(es) && isFinite(ee) && es >= 0 && ee >= 1) {
             // Persist old episode position before switching identity.
-            saveEntry();
+            saveEntry(true);
             state.key = 'tmdb:' + eid + ':' + es + ':' + ee;
             state.baseUrl = rebuildEpisodeUrl(eid, es, ee);
             state.subtitle = 'Season ' + es + ' · Episode ' + ee;
@@ -208,7 +225,7 @@
             captionSub.textContent = state.subtitle;
           }
         } else if (type === 'vidrift:exit') {
-          saveEntry();
+          saveEntry(true);
           goHome();
         }
       }
@@ -255,7 +272,7 @@
 
       function leave() {
         if (frame.contentWindow) postToPlayer({ type: 'vidrift:pause' });
-        saveEntry();
+        saveEntry(true);
         setTimeout(goHome, 120);
       }
 
@@ -267,10 +284,10 @@
       });
 
       // Save on page hide/close as a last resort.
-      window.addEventListener('pagehide', saveEntry);
-      window.addEventListener('beforeunload', saveEntry);
+      window.addEventListener('pagehide', function () { saveEntry(true); });
+      window.addEventListener('beforeunload', function () { saveEntry(true); });
       document.addEventListener('visibilitychange', function () {
-        if (document.hidden) saveEntry();
+        if (document.hidden) saveEntry(true);
       });
 
       // Auto-hide the top bar while playing; show it again on pointer move.

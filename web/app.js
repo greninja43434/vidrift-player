@@ -69,6 +69,42 @@
     return match ? match.image : null;
   }
 
+  function writeHistory(list) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, MAX_ENTRIES)));
+    } catch (err) { /* storage full or blocked */ }
+  }
+
+  // All episodes of one show share a group key. Continue Watching shows one
+  // card per show: the episode with the latest save.
+  function showKeyOf(key, baseUrl) {
+    if (window.VRCloud && typeof window.VRCloud.showKey === 'function') {
+      return window.VRCloud.showKey(key, baseUrl);
+    }
+    var k = String(key || '');
+    var m = /^tmdb:(\d+)(?::\d+:\d+)?$/.exec(k);
+    if (m) return 'tmdb:' + m[1];
+    m = /\/embed\/(?:tv|movie)\/(\d+)/.exec(String(baseUrl || ''));
+    if (m) return 'tmdb:' + m[1];
+    m = /\/embed\/anilist\/(\d+)/.exec(String(baseUrl || ''));
+    if (m) return 'anilist:' + m[1];
+    return k || String(baseUrl || '').split(/[?#]/)[0];
+  }
+
+  // Keep only the newest entry per show.
+  function uniqueShows(list) {
+    var seen = {};
+    var out = [];
+    list.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); })
+      .forEach(function (entry) {
+        var group = showKeyOf(entry.key, entry.baseUrl);
+        if (seen[group]) return;
+        seen[group] = true;
+        out.push(entry);
+      });
+    return out;
+  }
+
   function playUrl(target) {
     var params = new URLSearchParams();
     params.set('src', target.baseUrl);
@@ -81,14 +117,34 @@
   }
 
   function playCatalogItem(item, entry) {
+    if (entry && entry.baseUrl) {
+      // Resume the last episode watched, not the first one.
+      playUrl({
+        baseUrl: entry.baseUrl,
+        title: item.title,
+        subtitle: entry.subtitle || item.subtitle || item.meta,
+        key: entry.key,
+        image: item.image,
+        resume: resumeAt(entry)
+      });
+      return;
+    }
     playUrl({
       baseUrl: item.baseUrl,
       title: item.title,
       subtitle: item.subtitle || item.meta,
       key: keyForBaseUrl(item.baseUrl),
       image: item.image,
-      resume: entry ? resumeAt(entry) : 0
+      resume: 0
     });
+  }
+
+  function entryForItem(history, item) {
+    var group = showKeyOf(keyForBaseUrl(item.baseUrl), item.baseUrl);
+    var matches = history.filter(function (e) {
+      return showKeyOf(e.key, e.baseUrl) === group && resumeAt(e) > 0;
+    });
+    return matches.length ? matches[0] : null;
   }
 
   // ---- Embed URL parsing (mirrors the Android EmbedUrlParser) -------------
@@ -289,8 +345,8 @@
       play.type = 'button';
       play.className = 'btn primary';
       play.textContent = '▶ Play';
-      var entry = history.filter(function (e) { return e.key === keyForBaseUrl(item.baseUrl); })[0];
-      if (entry && resumeAt(entry) > 0) play.textContent = '▶ Resume';
+      var entry = entryForItem(history, item);
+      if (entry) play.textContent = '▶ Resume';
       play.addEventListener('click', function () { playCatalogItem(item, entry); });
       actions.appendChild(play);
       copy.appendChild(h1);
@@ -337,13 +393,15 @@
     var heading = document.getElementById('continueTitle');
     rail.innerHTML = '';
 
-    var saved = history.filter(function (entry) { return resumeAt(entry) > 0; });
+    var saved = uniqueShows(history.filter(function (entry) { return resumeAt(entry) > 0; }));
     if (saved.length > 0) {
       heading.textContent = 'Continue Watching';
       saved.forEach(function (entry) {
+        var label = remainingLabel(entry) + ' · ' + formatTime(entry.currentTime);
+        if (entry.subtitle) label = entry.subtitle + ' · ' + label;
         rail.appendChild(makeCard({
           title: entry.title,
-          meta: remainingLabel(entry) + ' · ' + formatTime(entry.currentTime),
+          meta: label,
           image: artFor(entry),
           progress: progressOf(entry),
           onPlay: function () {
@@ -383,12 +441,12 @@
     rail.innerHTML = '';
     var used = {};
     history.filter(function (e) { return resumeAt(e) > 0; }).forEach(function (e) {
-      used[e.key] = true;
+      used[showKeyOf(e.key, e.baseUrl)] = true;
     });
     DATA.items.forEach(function (item) {
       if (activeKind !== 'ALL' && item.kind !== activeKind) return;
-      if (used[keyForBaseUrl(item.baseUrl)]) return;
-      var entry = history.filter(function (e) { return e.key === keyForBaseUrl(item.baseUrl); })[0];
+      if (used[showKeyOf(keyForBaseUrl(item.baseUrl), item.baseUrl)]) return;
+      var entry = entryForItem(history, item);
       rail.appendChild(makeCard({
         title: item.title,
         meta: item.meta + ' · ' + item.year,
@@ -467,8 +525,7 @@
 
     var history = loadHistory();
     var local = localSearch(query).map(function (item) {
-      var key = keyForBaseUrl(item.baseUrl);
-      var entry = history.filter(function (e) { return e.key === key; })[0];
+      var entry = entryForItem(history, item);
       return {
         title: item.title,
         meta: item.meta + ' · ' + item.year + (entry && resumeAt(entry) > 0 ? ' · Resume ' + formatTime(entry.currentTime) : ''),
@@ -489,7 +546,8 @@
       if (seen[dedupe] || seen[key]) return;
       seen[dedupe] = true;
       seen[key] = true;
-      var entry = history.filter(function (e) { return e.key === item.key; })[0];
+      var group = showKeyOf(item.key, item.baseUrl);
+      var entry = history.filter(function (e) { return showKeyOf(e.key, e.baseUrl) === group && resumeAt(e) > 0; })[0];
       merged.push({
         title: item.title,
         meta: item.meta + (entry && resumeAt(entry) > 0 ? ' · Resume ' + formatTime(entry.currentTime) : ''),
@@ -645,13 +703,161 @@
     if (event.key === 'Escape') {
       if (!document.getElementById('searchOverlay').hidden) closeOverlay('searchOverlay');
       if (!document.getElementById('linkOverlay').hidden) closeOverlay('linkOverlay');
+      var auth = document.getElementById('authOverlay');
+      if (auth && !auth.hidden) closeOverlay('authOverlay');
     }
   });
 
+  // ---- Accounts + cloud sync ------------------------------------------------
+
+  var cloud = window.VRCloud || null;
+  var lastUserId = null;
+  var accountBtn = document.getElementById('accountBtn');
+  var authForm = document.getElementById('authForm');
+  var authSignedIn = document.getElementById('authSignedIn');
+  var authWho = document.getElementById('authWho');
+  var authError = document.getElementById('authError');
+  var authEmail = document.getElementById('authEmail');
+  var authPassword = document.getElementById('authPassword');
+
+  function setAccountUi(user) {
+    if (!accountBtn) return;
+    if (user) {
+      var name = (user.email || 'Account').split('@')[0];
+      accountBtn.textContent = name || 'Account';
+      accountBtn.classList.add('signed-in');
+    } else {
+      accountBtn.textContent = 'Sign in';
+      accountBtn.classList.remove('signed-in');
+    }
+    if (authWho) authWho.textContent = user ? 'Signed in as ' + (user.email || 'your account') + '.' : '';
+    if (authForm) authForm.hidden = !!user;
+    if (authSignedIn) authSignedIn.hidden = !user;
+  }
+
+  function syncFromCloud() {
+    if (!cloud) return;
+    cloud.fetchProgress().then(function (res) {
+      if (res.error) { refresh(); return; }
+      var local = loadHistory();
+      if (res.rows.length === 0 && local.length > 0) {
+        // First sign-in on this device: move the local list into the account.
+        uniqueShows(local).forEach(function (entry) { cloud.queueProgress(entry, true); });
+        return;
+      }
+      writeHistory(res.rows);
+      refresh();
+    });
+  }
+
+  function openAuth() {
+    if (!authError) return;
+    authError.textContent = '';
+    openOverlay('authOverlay');
+  }
+
+  if (accountBtn) {
+    accountBtn.addEventListener('click', openAuth);
+  }
+
+  var closeAuthBtn = document.getElementById('closeAuth');
+  if (closeAuthBtn) {
+    closeAuthBtn.addEventListener('click', function () { closeOverlay('authOverlay'); });
+  }
+
+  function setAuthBusy(busy) {
+    document.querySelectorAll('#authForm button').forEach(function (b) { b.disabled = busy; });
+  }
+
+  function finishAuth(result) {
+    setAuthBusy(false);
+    if (result && result.error) {
+      if (authError) authError.textContent = result.error;
+      return;
+    }
+    if (authPassword) authPassword.value = '';
+    closeOverlay('authOverlay');
+  }
+
+  if (authForm) {
+    authForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (!cloud) { if (authError) authError.textContent = cloud ? '' : 'Accounts are not set up on this site yet.'; return; }
+      var email = String(authEmail.value || '').trim();
+      var password = String(authPassword.value || '');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+        if (authError) authError.textContent = 'Type a valid email address.';
+        return;
+      }
+      if (password.length < 8) {
+        if (authError) authError.textContent = 'Password must have at least 8 characters.';
+        return;
+      }
+      if (authError) authError.textContent = '';
+      setAuthBusy(true);
+      cloud.signIn(email, password).then(finishAuth);
+    });
+  }
+
+  var signUpBtn = document.getElementById('signUpBtn');
+  if (signUpBtn) {
+    signUpBtn.addEventListener('click', function () {
+      if (!cloud) { if (authError) authError.textContent = 'Accounts are not set up on this site yet.'; return; }
+      var email = String(authEmail.value || '').trim();
+      var password = String(authPassword.value || '');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+        if (authError) authError.textContent = 'Type a valid email address.';
+        return;
+      }
+      if (password.length < 8) {
+        if (authError) authError.textContent = 'Password must have at least 8 characters.';
+        return;
+      }
+      if (authError) authError.textContent = '';
+      setAuthBusy(true);
+      cloud.signUp(email, password).then(function (result) {
+        if (result && result.error && /check your email/i.test(result.error)) {
+          setAuthBusy(false);
+          if (authError) authError.textContent = result.error;
+          return;
+        }
+        finishAuth(result);
+      });
+    });
+  }
+
+  var signOutBtn = document.getElementById('signOutBtn');
+  if (signOutBtn) {
+    signOutBtn.addEventListener('click', function () {
+      if (!cloud) return;
+      cloud.signOut().then(function () {
+        closeOverlay('authOverlay');
+      });
+    });
+  }
+
+  if (cloud) {
+    cloud.onChange(function (user) {
+      var id = user ? user.id : null;
+      setAccountUi(user);
+      if (id === lastUserId) return;
+      var wasSignedIn = !!lastUserId;
+      lastUserId = id;
+      if (id) {
+        syncFromCloud();
+      } else {
+        if (wasSignedIn) writeHistory([]);
+        refresh();
+      }
+    });
+  } else {
+    setAccountUi(null);
+  }
+
   // Refresh history when coming back from the player (bfcache / tab switch).
-  window.addEventListener('pageshow', refresh);
+  window.addEventListener('pageshow', function () { refresh(); if (lastUserId) syncFromCloud(); });
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) refresh();
+    if (!document.hidden) { refresh(); if (lastUserId) syncFromCloud(); }
   });
 
   refresh();

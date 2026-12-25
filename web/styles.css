@@ -279,7 +279,7 @@ footer {
 }
 .icon-close:hover { background: #222838; }
 
-input[type="search"], input[type="text"], select {
+input[type="search"], input[type="text"], input[type="email"], input[type="password"], select {
   width: 100%;
   background: var(--panel-2);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -328,6 +328,12 @@ input:focus, select:focus { border-color: var(--blue); }
 .id-row { display: flex; gap: 8px; }
 hr { border: 0; border-top: 1px solid rgba(255, 255, 255, 0.08); margin: 16px 0; }
 .error { color: #f87171; font-size: 13px; min-height: 18px; margin: 10px 2px 0; }
+
+/* Account */
+.auth-sheet { max-width: 460px; }
+.auth-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.pill.account.signed-in { background: var(--blue); border-color: var(--blue); color: #fff; }
+button[disabled] { opacity: 0.6; cursor: default; }
 
 @media (max-width: 520px) {
   .topbar { padding: 12px 14px; }
