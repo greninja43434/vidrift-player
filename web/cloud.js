@@ -44,15 +44,22 @@
   }
 
   var user = null;
+  var token = '';
   var listeners = [];
   var started = false;
+  var REST = SUPABASE_URL + '/rest/v1/' + TABLE;
 
-  function setUser(next) {
+  function setUser(next, accessToken) {
     var before = user ? user.id : null;
     var after = next ? next.id : null;
     user = next;
+    token = accessToken || (next ? token : '');
     if (before !== after) {
       listeners.forEach(function (fn) { try { fn(user); } catch (err) { /* ignore */ } });
+    }
+    if (user && token) {
+      // Send anything that waited for the session.
+      Object.keys(pending).forEach(function (group) { flush(group); });
     }
   }
 
@@ -61,10 +68,11 @@
     started = true;
     client.auth.getSession().then(function (res) {
       var s = res && res.data && res.data.session;
-      setUser(s && s.user ? { id: s.user.id, email: s.user.email || '' } : null);
+      setUser(s && s.user ? { id: s.user.id, email: s.user.email || '' } : null, s ? s.access_token : '');
     }).catch(function () { /* stay guest */ });
     client.auth.onAuthStateChange(function (_event, session) {
-      setUser(session && session.user ? { id: session.user.id, email: session.user.email || '' } : null);
+      setUser(session && session.user ? { id: session.user.id, email: session.user.email || '' } : null,
+        session ? session.access_token : '');
     });
   }
 
@@ -93,7 +101,8 @@
       if (!res.data || !res.data.session) {
         return { error: 'Account made. Check your email, then sign in.' };
       }
-      setUser({ id: res.data.user.id, email: res.data.user.email || email });
+      setUser({ id: res.data.user.id, email: res.data.user.email || email },
+        res.data.session ? res.data.session.access_token : '');
       return { error: '' };
     }).catch(function (err) { return { error: friendlyAuthError(err) }; });
   }
@@ -102,14 +111,15 @@
     if (!client) return Promise.resolve({ error: 'Accounts are not set up on this site yet.' });
     return client.auth.signInWithPassword({ email: email, password: password }).then(function (res) {
       if (res.error) return { error: friendlyAuthError(res.error) };
-      setUser({ id: res.data.user.id, email: res.data.user.email || email });
+      setUser({ id: res.data.user.id, email: res.data.user.email || email },
+        res.data.session ? res.data.session.access_token : '');
       return { error: '' };
     }).catch(function (err) { return { error: friendlyAuthError(err) }; });
   }
 
   function signOut() {
     if (!client) return Promise.resolve();
-    return client.auth.signOut().then(function () { setUser(null); }).catch(function () { setUser(null); });
+    return client.auth.signOut().then(function () { setUser(null, ''); }).catch(function () { setUser(null, ''); });
   }
 
   // ---- Progress rows ------------------------------------------------------
@@ -145,27 +155,43 @@
   var pending = {};
   var timers = {};
 
+  function authHeaders() {
+    return {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: 'Bearer ' + (token || SUPABASE_ANON_KEY),
+      'Content-Type': 'application/json'
+    };
+  }
+
+  // Writes use fetch with keepalive so a save that fires while the page is
+  // closing (player exit, episode swap, tab close) still reaches the server.
   function writeRow(entry, group) {
+    if (!client || !user || !token) return Promise.resolve();
     var row = {
       user_id: user.id,
       show_key: group,
       entry_key: entry.key,
       base_url: entry.baseUrl,
       title: String(entry.title || 'Untitled').slice(0, 200),
-      subtitle: String(entry.subtitle || '').slice(0, 200),
+      subtitle: String(entry.subtitle || '').slice(0,200),
       image: String(entry.image || '').slice(0, 500),
       position_seconds: Number(entry.currentTime) || 0,
       duration_seconds: Number(entry.duration) || 0,
       updated_at: new Date(entry.updatedAt || Date.now()).toISOString()
     };
-    return client.from(TABLE).upsert(row, { onConflict: 'user_id,show_key' })
-      .then(function () { /* done */ })
-      .catch(function () { /* keep going; next save retries */ });
+    return fetch(REST + '?on_conflict=user_id,show_key', {
+      method: 'POST',
+      keepalive: true,
+      headers: Object.assign(authHeaders(), {
+        Prefer: 'resolution=merge-duplicates,return=minimal'
+      }),
+      body: JSON.stringify(row)
+    }).catch(function () { /* next save retries */ });
   }
 
   function flush(group) {
     var entry = pending[group];
-    if (!entry || !client || !user) return;
+    if (!entry || !client || !user || !token) return;
     delete pending[group];
     lastPushAt[group] = Date.now();
     writeRow(entry, group);
@@ -176,6 +202,11 @@
   function queueProgress(entry, immediate) {
     if (!client || !user || !entry || !entry.key || !entry.baseUrl) return;
     var group = showKey(entry.key, entry.baseUrl);
+    if (!token) {
+      // Session still loading; setUser flushes this when the token arrives.
+      pending[group] = entry;
+      return;
+    }
     pending[group] = entry;
     var wait = immediate ? 0 : Math.max(0, PUSH_EVERY_MS - (Date.now() - (lastPushAt[group] || 0)));
     if (wait === 0) {
@@ -191,13 +222,14 @@
   }
 
   function removeProgress(key, baseUrl) {
-    if (!client || !user) return;
+    if (!client || !user || !token) return;
     var group = showKey(key, baseUrl);
     delete pending[group];
     if (timers[group]) { clearTimeout(timers[group]); timers[group] = null; }
     lastPushAt[group] = Date.now();
-    client.from(TABLE).delete().eq('user_id', user.id).eq('show_key', group)
-      .then(function () { /* done */ })
+    var url = REST + '?user_id=eq.' + encodeURIComponent(user.id) +
+      '&show_key=eq.' + encodeURIComponent(group);
+    fetch(url, { method: 'DELETE', keepalive: true, headers: authHeaders() })
       .catch(function () { /* ignore */ });
   }
 

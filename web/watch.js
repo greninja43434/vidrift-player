@@ -96,6 +96,15 @@
         });
         if (next.length !== list.length) writeHistory(next);
         if (window.VRCloud) window.VRCloud.removeProgress(key, baseUrl || state.baseUrl);
+        // Remember the removal for a moment so a home page load cannot bring
+        // the card back before the cloud delete lands.
+        try {
+          var raw = localStorage.getItem('vidrift_deleted_v1');
+          var marks = raw ? JSON.parse(raw) : {};
+          if (!marks || typeof marks !== 'object') marks = {};
+          marks[group] = Date.now();
+          localStorage.setItem('vidrift_deleted_v1', JSON.stringify(marks));
+        } catch (err) { /* ignore */ }
       }
 
       function saveEntry(force) {
@@ -128,6 +137,13 @@
         list.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
         writeHistory(list);
         if (window.VRCloud) window.VRCloud.queueProgress(entry, !!force);
+        try {
+          var rawDel = localStorage.getItem('vidrift_deleted_v1');
+          if (rawDel) {
+            var del = JSON.parse(rawDel) || {};
+            if (del[group]) { delete del[group]; localStorage.setItem('vidrift_deleted_v1', JSON.stringify(del)); }
+          }
+        } catch (err) { /* ignore */ }
       }
 
       // ---- Player messages --------------------------------------------------

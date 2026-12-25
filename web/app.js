@@ -739,13 +739,31 @@
     if (!cloud) return;
     cloud.fetchProgress().then(function (res) {
       if (res.error) { refresh(); return; }
-      var local = loadHistory();
-      if (res.rows.length === 0 && local.length > 0) {
-        // First sign-in on this device: move the local list into the account.
-        uniqueShows(local).forEach(function (entry) { cloud.queueProgress(entry, true); });
-        return;
-      }
-      writeHistory(res.rows);
+      var local = uniqueShows(loadHistory());
+      var byGroup = {};
+      var deleted = {};
+      try {
+        var marks = JSON.parse(localStorage.getItem('vidrift_deleted_v1') || '{}');
+        if (marks && typeof marks === 'object') deleted = marks;
+      } catch (err) { deleted = {}; }
+      res.rows.forEach(function (row) {
+        var group = showKeyOf(row.key, row.baseUrl);
+        // Skip a row removed just now: the cloud delete may still be in flight.
+        if (deleted[group] && Date.now() - deleted[group] < 20000) return;
+        byGroup[group] = row;
+      });
+      local.forEach(function (entry) {
+        var group = showKeyOf(entry.key, entry.baseUrl);
+        var remote = byGroup[group];
+        if (!remote || (entry.updatedAt || 0) > (remote.updatedAt || 0) + 1500) {
+          // Not in the account yet, or newer here (a save may still be in flight).
+          cloud.queueProgress(entry, true);
+          byGroup[group] = entry;
+        }
+      });
+      var merged = Object.keys(byGroup).map(function (group) { return byGroup[group]; });
+      merged.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+      writeHistory(merged);
       refresh();
     });
   }
