@@ -214,13 +214,20 @@
       img.loading = 'lazy';
       img.alt = '';
       img.src = opts.image;
-      img.onerror = function () { img.remove(); };
+      img.onerror = function () {
+        img.remove();
+        var fb = document.createElement('div');
+        fb.className = 'card-fallback';
+        fb.textContent = initialOf(opts.title);
+        art.appendChild(fb);
+      };
       art.appendChild(img);
+    } else {
+      var fallback = document.createElement('div');
+      fallback.className = 'card-fallback';
+      fallback.textContent = initialOf(opts.title);
+      art.appendChild(fallback);
     }
-    var fallback = document.createElement('div');
-    fallback.className = 'card-fallback';
-    fallback.textContent = initialOf(opts.title);
-    art.appendChild(fallback);
 
     if (typeof opts.progress === 'number') {
       var bar = document.createElement('div');
