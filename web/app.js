@@ -66,7 +66,15 @@
   function artFor(entry) {
     if (entry.image) return entry.image;
     var match = findCatalogForUrl(entry.baseUrl);
-    return match ? match.image : null;
+    if (match) return match.image;
+    // Later episodes of a catalog show still use the show's artwork.
+    var group = showKeyOf(entry.key, entry.baseUrl);
+    for (var i = 0; i < DATA.items.length; i++) {
+      var item = DATA.items[i];
+      var itemKey = keyForBaseUrl(item.baseUrl);
+      if (itemKey && showKeyOf(itemKey, item.baseUrl) === group) return item.image;
+    }
+    return null;
   }
 
   function writeHistory(list) {
