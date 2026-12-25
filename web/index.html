@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#08090D">
+  <title>VidRift Player</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Vid<span>Rift</span></a>
+    <div class="top-actions">
+      <button class="pill" id="openLinkBtn" type="button">Play a link</button>
+      <button class="pill primary" id="openSearchBtn" type="button">Search</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" id="hero" aria-label="Featured"></section>
+
+    <section class="row" id="continueRow" hidden>
+      <h2 id="continueTitle">Continue Watching</h2>
+      <div class="rail" id="continueRail"></div>
+    </section>
+
+    <div class="chips" id="chips" role="tablist" aria-label="Filter">
+      <button class="chip active" data-kind="ALL" type="button">Trending</button>
+      <button class="chip" data-kind="MOVIE" type="button">Movies</button>
+      <button class="chip" data-kind="SERIES" type="button">Series</button>
+      <button class="chip" data-kind="ANIME" type="button">Anime</button>
+    </div>
+
+    <section class="row" id="moreRow">
+      <h2>More for you</h2>
+      <div class="rail" id="moreRail"></div>
+    </section>
+
+    <footer>
+      Unofficial classroom project. Not affiliated with Vidrift or TMDB. Video is served by the embedded Vidrift player.
+    </footer>
+  </main>
+
+  <!-- Search overlay -->
+  <div class="overlay" id="searchOverlay" hidden>
+    <div class="sheet">
+      <div class="sheet-head">
+        <input id="searchInput" type="search" placeholder="Search movies, series, anime…" autocomplete="off" spellcheck="false">
+        <button class="icon-close" id="closeSearch" type="button" aria-label="Close">×</button>
+      </div>
+      <p class="hint" id="searchHint">Type at least 2 letters to search live titles.</p>
+      <div class="results" id="searchResults"></div>
+    </div>
+  </div>
+
+  <!-- Direct link overlay -->
+  <div class="overlay" id="linkOverlay" hidden>
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2>Play from a link or ID</h2>
+        <button class="icon-close" id="closeLink" type="button" aria-label="Close">×</button>
+      </div>
+      <form id="linkForm" class="link-form">
+        <label for="linkInput">Vidrift embed link</label>
+        <input id="linkInput" type="text" placeholder="https://embed.vidrift.net/embed/movie/27205" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit">Play link</button>
+      </form>
+      <hr>
+      <form id="idForm" class="link-form">
+        <label for="idKind">Build from an ID</label>
+        <div class="id-row">
+          <select id="idKind">
+            <option value="MOVIE">Movie (TMDB)</option>
+            <option value="TV">TV show (TMDB)</option>
+            <option value="ANILIST">Anime (AniList)</option>
+          </select>
+          <input id="idValue" type="text" inputmode="numeric" placeholder="ID" autocomplete="off">
+        </div>
+        <div class="id-row" id="tvFields" hidden>
+          <input id="idSeason" type="text" inputmode="numeric" placeholder="Season" value="1">
+          <input id="idEpisode" type="text" inputmode="numeric" placeholder="Episode" value="1">
+        </div>
+        <button class="btn primary" type="submit">Play from ID</button>
+      </form>
+      <p class="error" id="linkError" role="alert"></p>
+    </div>
+  </div>
+
+  <script src="/data.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
